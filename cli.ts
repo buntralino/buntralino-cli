@@ -4,7 +4,7 @@ import yargs from 'yargs';
 import {hideBin} from 'yargs/helpers';
 import {select, question} from '@topcli/prompts';
 
-import build from './commands/build.ts';
+import build, { platforms } from './commands/build.ts';
 import create from './commands/create.ts';
 import run from './commands/run.ts';
 import add from './commands/add.ts';
@@ -77,9 +77,13 @@ yargs(hideBin(process.argv))
     }).epilog(
         'Use -- to add additional flags to Bun builder. Example: `buntralino build -- --external original-fs`' + '\n' +
         'Buntralino already passes `--compile`, `--target`, `--outfile` and minification flags.'
-    );
+    ).option("buildTarget", {
+        type: 'string',
+        describe: 'Target platform to build: ' + platforms.map((pf) => pf.bunTarget.slice(4)).join(', '),
+        default: null
+    });
 }, async argv => {
-    await build(argv.indexPath, argv._.slice(1));
+    await build(argv.indexPath, argv._.slice(1), process.cwd(), argv.buildTarget);
 })
 .demandCommand(1)
 .recommendCommands()
