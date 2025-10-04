@@ -77,9 +77,13 @@ yargs(hideBin(process.argv))
     }).epilog(
         'Use -- to add additional flags to Bun builder. Example: `buntralino build -- --external original-fs`' + '\n' +
         'Buntralino already passes `--compile`, `--target`, `--outfile` and minification flags.'
-    );
+    ).option("buildTarget", {
+        type: 'string',
+        describe: 'Target platform to build: Linux arm64, Linux x64, MacOS arm64, MacOS x64, Windows x64',
+        default: null
+    });
 }, async argv => {
-    await build(argv.indexPath, argv._.slice(1));
+    await build(argv.indexPath, argv._.slice(1), process.cwd(), argv.buildTarget);
 })
 .demandCommand(1)
 .recommendCommands()

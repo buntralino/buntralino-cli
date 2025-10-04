@@ -201,7 +201,8 @@ const makeMacApp = async (opts: {
 export default async (
     index: string = 'index.ts',
     buildArgs: (string | number)[] = [],
-    projectRoot = process.cwd()
+    projectRoot = process.cwd(),
+    buildTarget: string | null =  null,
 ) => {
     let neutralinoConfig: NeutralinoConfig;
     try {
@@ -216,6 +217,14 @@ export default async (
         throw new Error('Please pick an app name different from `bun`, `neutralino`, and build targets\' names in your `neutralino.config.json`.');
     }
 
+    if (buildTarget != null && !platformNames.includes(buildTarget)) {
+        throw new Error('Build target is not found. Available options was: ' + platformNames.join(', '));
+    }
+    
+    if (buildTarget != null) {
+        const filtered = platforms.filter((pf) => pf.name === buildTarget);
+        platforms.splice(0, platforms.length, ...filtered)
+    }
     const appName = neutralinoConfig.cli.binaryName;
 
     const buildsDir = path.join(projectRoot, 'build');
