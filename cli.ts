@@ -4,7 +4,7 @@ import yargs from 'yargs';
 import {hideBin} from 'yargs/helpers';
 import {select, question} from '@topcli/prompts';
 
-import build from './commands/build.ts';
+import build, { platforms } from './commands/build.ts';
 import create from './commands/create.ts';
 import run from './commands/run.ts';
 import add from './commands/add.ts';
@@ -79,7 +79,7 @@ yargs(hideBin(process.argv))
         'Buntralino already passes `--compile`, `--target`, `--outfile` and minification flags.'
     ).option("buildTarget", {
         type: 'string',
-        describe: 'Target platform to build: Linux arm64, Linux x64, MacOS arm64, MacOS x64, Windows x64',
+        describe: 'Target platform to build: ' + platforms.map((pf) => pf.bunTarget.slice(4)).join(', '),
         default: null
     });
 }, async argv => {

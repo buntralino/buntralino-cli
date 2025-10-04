@@ -31,7 +31,7 @@ type BuntralinoPlatform = {
     neutralinoPostfix: string;
     bunTarget: string;
 }
-const platforms: BuntralinoPlatform[] = [{
+export const platforms: BuntralinoPlatform[] = [{
     os: 'linux',
     name: 'Linux arm64',
     neutralinoPostfix: 'linux_arm64',
@@ -217,12 +217,13 @@ export default async (
         throw new Error('Please pick an app name different from `bun`, `neutralino`, and build targets\' names in your `neutralino.config.json`.');
     }
 
-    if (buildTarget != null && !platformNames.includes(buildTarget)) {
-        throw new Error('Build target is not found. Available options was: ' + platformNames.join(', '));
+    const target = platforms.map((pf) => pf.bunTarget.slice(4)); // remove 'bun-' prefix
+    if (buildTarget != null && !target.includes(buildTarget)) {
+        throw new Error('Build target is not found. Available options was: ' + target.join(', '));
     }
     
     if (buildTarget != null) {
-        const filtered = platforms.filter((pf) => pf.name === buildTarget);
+        const filtered = platforms.filter((pf) => pf.bunTarget === 'bun-' + buildTarget);
         platforms.splice(0, platforms.length, ...filtered)
     }
     const appName = neutralinoConfig.cli.binaryName;
