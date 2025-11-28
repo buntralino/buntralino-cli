@@ -345,7 +345,7 @@ export default async (
         }
     })));
 
-    console.log('\n🐇 Succcess! Packaged applications can be found in ' + buildsDir);
+    console.log('\n🐇 Success! Packaged applications can be found in ' + buildsDir);
 
     // Remove unneeded folders
     fs.remove(bunBuildsDir);
