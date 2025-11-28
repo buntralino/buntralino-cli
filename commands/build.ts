@@ -198,11 +198,64 @@ const makeMacApp = async (opts: {
     })());
 };
 
+const interceptArgs = (
+    args: (string | number)[],
+    callbacks: Record<string, (value: string, key: string) => unknown> = {}
+) => {
+    let key: string = '';
+    const lastArgs: (string | number)[] = [];
+    for (let i = 0; i < args.length; i++) {
+        const it = args[i];
+        if (i % 2 === 0) {
+            key = `${it}`.trim().replace(/^-+/g, '');
+            continue;
+        }
+        let isIntercept = false;
+        if (typeof callbacks?.[key] === 'function') {
+            isIntercept = !(callbacks?.[key](`${it}`, key) === false);
+        }
+        if (!isIntercept) {
+            lastArgs.push(it);
+        }
+    }
+    return lastArgs;
+};
+
+const filterPlatforms = <K extends keyof BuntralinoPlatform>(field: K, value: string, items: BuntralinoPlatform[], isInclude = false): BuntralinoPlatform[] => {
+    let not = false;
+    let v = value;
+    if (value.startsWith('!')) {
+        not = true;
+        v = value.replace(/^!+/g, '');
+    }
+    return items.filter(it => {
+        let keep = true;
+        if (!isInclude) {
+            keep = it[field] === v;
+        } else {
+            keep = it[field].includes(v);
+        }
+        if (not) {
+            keep = !keep;
+        }
+        return keep;
+    });
+};
+
 export default async (
     index: string = 'index.ts',
-    buildArgs: (string | number)[] = [],
+    iBuildArgs: (string | number)[] = [],
     projectRoot = process.cwd()
 ) => {
+    let usedPlatforms = platforms.slice();
+    const buildArgs = interceptArgs(iBuildArgs, {
+        os: (value) => {
+            usedPlatforms = filterPlatforms('os', value, usedPlatforms);
+        },
+        target: (value) => {
+            usedPlatforms = filterPlatforms('bunTarget', value, usedPlatforms, true);
+        }
+    });
     let neutralinoConfig: NeutralinoConfig;
     try {
         neutralinoConfig = await fs.readJSON(path.resolve(projectRoot, 'neutralino.config.json'));
@@ -211,7 +264,7 @@ export default async (
         console.error('neutralino.config.json not found. Make sure to run `buntralino build` in the root of your Buntralino project.');
         process.exit(1);
     }
-    const platformNames = platforms.map((pf) => pf.name);
+    const platformNames = usedPlatforms.map((pf) => pf.name);
     if (['bun', 'neutralino', ...platformNames].includes(neutralinoConfig.cli.binaryName)) {
         throw new Error('Please pick an app name different from `bun`, `neutralino`, and build targets\' names in your `neutralino.config.json`.');
     }
@@ -236,7 +289,7 @@ export default async (
     await task({
         text: 'Packaging Bun into single-file executables',
         finish: 'Bun packed successfully'
-    }, Promise.all(platforms.map(async (pf) => {
+    }, Promise.all(usedPlatforms.map(async (pf) => {
         await fs.ensureDir('./build/bun');
         const neutralinoExePath = path.join(neuBuildsDir, `${appName}-${pf.neutralinoPostfix}`);
         const resourcesNeuPath = path.join(neuBuildsDir, `resources.neu`);
@@ -292,7 +345,7 @@ export default async (
         }
     })));
 
-    console.log('\n🐇 Succcess! Packaged applications can be found in ' + buildsDir);
+    console.log('\n🐇 Success! Packaged applications can be found in ' + buildsDir);
 
     // Remove unneeded folders
     fs.remove(bunBuildsDir);
