@@ -73,6 +73,19 @@ const getIconPath = (neutralinoConfig: NeutralinoConfig, projectRoot: string) =>
     return path.join(projectRoot, iconPath);
 };
 
+/** Renders the project icon into an .ico inside tempFolder and returns its path. */
+const makeWindowsIco = async (
+    tempFolder: string,
+    projectRoot: string,
+    neutralinoConfig: NeutralinoConfig
+) => {
+    const iconPath = getIconPath(neutralinoConfig, projectRoot);
+    const ico = createICO(await fs.readFile(iconPath), HERMITE, 0, true, true)!;
+    const icoPath = path.join(tempFolder, 'buntralino.ico');
+    await fs.writeFile(icoPath, ico as unknown as DataView);
+    return icoPath;
+};
+
 const makeWindowsBinGui = async (exePath: string) => {
     const IMAGE_SUBSYSTEM_GUI = 2;
     const HEADER_OFFSET_LOCATION = 0x3C;
@@ -93,7 +106,12 @@ const makeWindowsBinGui = async (exePath: string) => {
     await fs.write(fd, subsystemBuffer as unknown as Uint8Array, 0, 2, subsystemOffset);
     await fs.close(fd);
 };
-const patchWinExecutable = async (exePath: string, projectRoot: string, neutralinoConfig: NeutralinoConfig) => task({
+const patchWinExecutable = async (
+    exePath: string,
+    projectRoot: string,
+    neutralinoConfig: NeutralinoConfig,
+    resourcesBakedAtCompileTime: boolean
+) => task({
     text: 'Patching a Windows executable with metadata and icons',
     finish: 'Windows executable patched'
 }, (async () => {
@@ -101,12 +119,15 @@ const patchWinExecutable = async (exePath: string, projectRoot: string, neutrali
 
     await makeWindowsBinGui(exePath);
 
+    if (resourcesBakedAtCompileTime) {
+        // The icon and version metadata were applied by `bun build` itself; there is
+        // nothing left for resedit to do (and it could not, see the catch below).
+        return;
+    }
+
     const tempFolder = await fs.mkdtemp('buntralino-temp-');
     try {
-        let iconPath = getIconPath(neutralinoConfig, projectRoot);
-        const ico = createICO(await fs.readFile(iconPath), HERMITE, 0, true, true)!;
-        iconPath = path.join(tempFolder, 'buntralino.ico');
-        await fs.writeFile(iconPath, ico as unknown as DataView);
+        const iconPath = await makeWindowsIco(tempFolder, projectRoot, neutralinoConfig);
         const exePatch = {
             icon: [`IDR_MAINFRAME,${iconPath}`],
             'product-name': neutralinoConfig.applicationName ?? neutralinoConfig.cli?.binaryName ?? 'A Buntralino application',
@@ -115,11 +136,24 @@ const patchWinExecutable = async (exePath: string, projectRoot: string, neutrali
             'file-version': neutralinoConfig.version.split('-')[0] + '.0',
             'original-filename': neutralinoConfig.cli?.binaryName + '.exe'
         };
-        await resedit({
-            in: exePath,
-            out: exePath,
-            ...exePatch
-        });
+        try {
+            await resedit({
+                in: exePath,
+                out: exePath,
+                ...exePatch
+            });
+        } catch (error) {
+            // Bun >= 1.2.19 places the bundled sources in a `.bun` PE section that sits
+            // after `.rsrc`, and resedit/pe-library cannot grow the resource section in
+            // that layout ("After Resource section, sections except for relocation are
+            // not supported"). The executable is intact and runnable - only the icon and
+            // version metadata are missing. Building the Windows target ON Windows bakes
+            // them at compile time instead; cross-compiled builds ship without them
+            // until pe-library learns the layout.
+            console.warn('Could not patch icon/metadata into the Windows executable:');
+            console.warn('  ' + (error instanceof Error ? error.message : String(error)));
+            console.warn('The executable itself is fine. Build on a Windows host to bake resources at compile time.');
+        }
     } finally {
         await fs.remove(tempFolder);
     }
@@ -250,8 +284,41 @@ export default async (
         // use weaker minification flags for now for Windows.
         const win = pf.os === 'windows';
         const minify = win ? [] : ['--minify', '--sourcemap'];
-        await $`bun build ${path.basename(index)} --compile --target=${pf.bunTarget} ${minify} --outfile ${bunExePath} ${buildArgs}`
-            .cwd(cwd).quiet();
+        // Windows target on a Windows host: bake the icon and version metadata at
+        // compile time (bun's --windows-icon since 1.1.41; --windows-title,
+        // --windows-version, --windows-description, --windows-publisher and
+        // --windows-copyright since 1.3.0). These flags depend on Windows APIs and are
+        // unavailable when cross-compiling.
+        let winResourceArgs: string[] = [];
+        let winTempFolder: string | null = null;
+        if (win && process.platform === 'win32' && Bun.semver.satisfies(Bun.version, '>=1.1.41')) {
+            winTempFolder = path.resolve(await fs.mkdtemp('buntralino-temp-'));
+            const icoPath = await makeWindowsIco(winTempFolder, projectRoot, neutralinoConfig);
+            winResourceArgs = [`--windows-icon=${icoPath}`];
+            if (Bun.semver.satisfies(Bun.version, '>=1.3.0')) {
+                winResourceArgs.push(
+                    `--windows-title=${neutralinoConfig.applicationName ?? appName}`,
+                    `--windows-version=${neutralinoConfig.version.split('-')[0]}.0`
+                );
+                if (neutralinoConfig.description) {
+                    winResourceArgs.push(`--windows-description=${neutralinoConfig.description}`);
+                }
+                if (neutralinoConfig.author) {
+                    winResourceArgs.push(`--windows-publisher=${neutralinoConfig.author}`);
+                }
+                if (neutralinoConfig.copyright) {
+                    winResourceArgs.push(`--windows-copyright=${neutralinoConfig.copyright}`);
+                }
+            }
+        }
+        try {
+            await $`bun build ${path.basename(index)} --compile --target=${pf.bunTarget} ${minify} ${winResourceArgs} --outfile ${bunExePath} ${buildArgs}`
+                .cwd(cwd).quiet();
+        } finally {
+            if (winTempFolder) {
+                await fs.remove(winTempFolder);
+            }
+        }
         const bunOutPath = path.join(buildsDir, pf.name, appName + platformPostfix)
         const neuOutPath = path.join(buildsDir, pf.name, 'neutralino' + platformPostfix);
         const resourcesNeuOutPath = path.join(buildsDir, pf.name, 'resources.neu');
@@ -277,7 +344,7 @@ export default async (
             }, new Promise(resolve => setTimeout(resolve, 5_000)));
         }
         if (pf.os === 'windows') {
-            await patchWinExecutable(bunOutPath, projectRoot, neutralinoConfig);
+            await patchWinExecutable(bunOutPath, projectRoot, neutralinoConfig, winResourceArgs.length > 0);
         }
         if (pf.os === 'macos') {
             await makeMacApp({
